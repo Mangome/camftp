@@ -96,6 +96,7 @@ app/src/test/java/.../  FtpEngineTest 11 · FtpStateTest 4 · EmbeddedJpegTest 4
 - **账号只允许 ASCII 简单字符**：相机上用遥控器打字很痛苦，别逼用户输复杂密码。
 - **匿名登录默认开**（`Config.anonymous` 初值 true），引擎构造参数默认 false（引擎级保守默认，运行时由 `FtpService` 传 `Config.anonymous`）。机制见 §4 的「匿名登录」两条。
 - **监听 `0.0.0.0`**（热点 / 家里 Wi-Fi / USB 网都通）；**IP 一律运行时枚举，不要写死**（网段随 ROM 变，ColorOS 每次开热点都可能是新网段 —— 这正是首屏那块 34sp 大字存在的意义）。
+- **判热点别只看 `TRANSPORT_WIFI`**：HyperOS 4 起热点网络也在这张名单里 —— STA 名单必须再要求 `INTERNET` 能力（`staInterfaceName`，§4），否则热点卡会把自己否掉。
 - **不设 `passiveAddress`**：FtpServer 会回落到控制连接的本地地址（= 当前热点 IP），正好是相机要的。
 - **被动端口 `32768-61000` 不可改**（相机侧根本不填这个，改坏了只会白断连）；`idleTimeout` 300s、`maxLogins` 4 —— **别把 `maxLogins` 设成 1**，相机两次操作之间会停很久，且反复登录登出。
 - **通知**：`IMPORTANCE_LOW` + `setOnlyAlertOnce(true)` + ongoing + 全静音 —— 拍摄现场手机不该响。
@@ -165,6 +166,7 @@ app/src/test/java/.../  FtpEngineTest 11 · FtpStateTest 4 · EmbeddedJpegTest 4
 | 问题 | 现象 / 修法 |
 | --- | --- |
 | 热点网卡名写死成名单（`ap0/swlan0/…`） | HyperOS 3 的热点在 **`wlan2`**（`dumpsys tethering`: `TetherState: wlan2 - TetheredState`）→ App 判成「没热点」：读数收起、服务不起，用户看到「开了热点却显示未开」。修法：名字形状照抄系统自己的 `tetherableWifiRegexs: [wlan\d, softap\d, ap_br_wlan\d, ap_br_softap\d]`，再用「哪张卡在连 Wi-Fi」把 STA 排除。`NetworkInfoTest` 守着 |
+| HyperOS 4 把**热点网络**也报成 `TRANSPORT_WIFI` | `dumpsys connectivity` 实测：热点 `network{185} InterfaceName: wlan2`（能力 `LOCAL_NETWORK&…`，**没有 `INTERNET`**），STA `wlan0` 有 `INTERNET`。升到 HyperOS 4 / Android 17 后 `wlan2` 被 STA 名单否掉 → 开热点却显示「当前网卡」、服务不起。修法：STA 名单只收同时有 `INTERNET` 的 Wi-Fi 网络（`staInterfaceName`），`NetworkInfoTest` 守着 |
 | 拿 STA 名单去否决**所有**名字（修小米时顺手引入的回归） | ColorOS 17 上 `ap0` 被当成 STA 排掉，开热点却显示「需要开启热点」。实测 logcat：`ap0=10.129.14.60(热点), wlan0=192.168.1.104 ｜ STA [wlan0, ap0]` —— ColorOS **确实**把热点那张卡也报进 `TRANSPORT_WIFI`。修法：STA 名单只用来判 `wlanN` 这种两边都可能叫的名字，`ap`/`softap`/`swlan`/`wlan-ap`/`ap_br_*` 直接定案 |
 | 清单里声明热点广播，**根本收不到** | ColorOS 17：`dumpsys activity broadcasts` 里清单那份每次都是 `skipped by policy at enqueue: Background execution not allowed`，干活的只有 `HotspotWatch.attach()` 挂的运行时接收器。**HyperOS 3 更狠**：App 退到后台（`am get-standby-bucket` = 40 RARE）后运行时那份也一起拦。结论：别只写清单接收器；进程被杀后切热点不会自动起，兜底是打开 App。复验看 DELIVERED / skipped |
 | 广播说热点关了，但 `ap0` 还挂着几百毫秒 | 光靠扫网卡会漏掉这次「停」，通知栏挂着一条假的「正在接收」。`onBroadcast()` 对 `DISABLING/DISABLED/FAILED` 直接停，不等扫描 |
@@ -210,6 +212,7 @@ app/src/test/java/.../  FtpEngineTest 11 · FtpStateTest 4 · EmbeddedJpegTest 4
 - 电脑侧 curl：被动 / 主动模式、匿名、子目录（`CWD` 与路径两种）、`.NEF` → `DCIM/<目录>`（mime `image/x-nikon-nef`）、未知后缀 `.txt` → `Download/<目录>`，一律 `226` 入库、`filesDir/ftp` 无残留
 - **Nikon Z50II 真机经手机热点**：回放上传 JPEG + NEF 成功，相册见原文件名，连续多张 + 息屏不断线；NEF 在我们自己的缩略图网格里出真图
 - 热点识别与自动起停：ColorOS（`ap0`）与 HyperOS 3（`wlan2`）两套 ROM；服务在跑时关热点 → 自动停
+- **HyperOS 4 / Android 17 复验过**（0.2.0 之后的热点识别修复）：`wlan2` 判成热点、服务自动起、curl 经 adb 上传入库、读数与「最近收到」正常
 - UI：连接面板五态、「最近收到」网格（落盘、强停重开还在、点格打开原图、原图被删后弹提示）、自检按钮显隐与落盘、配置校验与热重启、「打开热点设置」直达个人热点页
 - **Pixso 那版界面在 OPPO PLG110 上逐状态验过**：缺热点 / 等待 / 断开（含「上次连接」副行）/ 正在接收（含文件名）/ 地址卡 / 网格与计数 / 展开态 / 校验红框 / 深浅两套
 - 面板上内边距从「6dp + 系统栏 inset」改成固定 20dp（合计 44dp）是按设计稿算的，没上机量过
@@ -217,7 +220,7 @@ app/src/test/java/.../  FtpEngineTest 11 · FtpStateTest 4 · EmbeddedJpegTest 4
 
 ### 没验 / 有风险
 
-1. **只在 ColorOS 17（Android 17）与 Xiaomi HyperOS 3（Android 16）两台机上验过**，其它 ROM / Android 10–15 未验 —— 热点网卡名、字体度量、后台广播策略都跟 ROM 有关，换 ROM 复验走 §4 里各条的「验证方法」
+1. **只在 ColorOS 17（Android 17）、HyperOS 3（Android 16）、HyperOS 4（Android 17）上验过**，其它 ROM / Android 10–15 未验 —— 热点网卡名、字体度量、后台广播策略都跟 ROM 有关，换 ROM 复验走 §4 里各条的「验证方法」
 2. **失败条目（`item_failure.xml`）没真机验过**：要造它得让入库真的失败，而那台机 `adb shell id` = `uid=2000(shell)`（无 root，写不进 `filesDir`）
 3. **竖拍方向（EXIF）没在真机上验过**：相机竖拍一张传上来，看**新收到的那一格**（已经落盘的旧条目用旧缩略图，不会变）
 4. 相机**重传同名文件** → MediaStore 改名 `DSC_0001 (1).JPG`，未实测

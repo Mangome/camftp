@@ -12,9 +12,10 @@ import org.slf4j.LoggerFactory
  *
  * 实测开热点后同时存在的网卡：
  *   OPPO ColorOS 17：  ap0    10.129.14.x/24      ← 热点，就是它；wlan0 192.168.x.x/24 ← 家里 Wi-Fi
- *   Xiaomi MIX Flip 2 / HyperOS 3 / Android 16：
- *                      wlan2  10.130.223.120/24   ← 热点（`dumpsys tethering`：wlan2 - TetheredState）
- *                      wlan0  192.168.1.103/24    ← 家里 Wi-Fi
+ *   Xiaomi MIX Flip 2 / HyperOS 4 / Android 17：
+ *                      wlan2  10.62.48.138/24     ← 热点（`dumpsys tethering`：wlan2 - TetheredState）
+ *                                                  但它也带 TRANSPORT_WIFI，靠 INTERNET 能力才摘得出去
+ *                      wlan0  192.168.1.104/24    ← 家里 Wi-Fi
  * 另外还有 vgate0（系统虚拟网关）、ccmni 与 rmnet 系列（移动数据）和 tun/gre/ifb/dummy 一堆虚拟网卡。
  * 所以不能"枚举所有 IPv4"，必须把虚拟的踢掉，再把热点网卡排到最前；
  * **热点网卡名也不能写死名单** —— ColorOS 叫 ap0、小米叫 wlan2（[isHotspot]）。
@@ -55,6 +56,17 @@ object NetworkInfo {
     internal fun isHotspot(name: String, staWifi: Set<String>) =
         if (WLAN_N.matches(name)) name !in staWifi else AP_ONLY.matches(name)
 
+    /**
+     * 这张网卡算不算 STA（在连 Wi-Fi，[isHotspot] 要排除的那张）。
+     *
+     * 光看 `TRANSPORT_WIFI` 不够：HyperOS 4 / Android 17 把**热点网络**也报成 `Transports: WIFI`
+     * （实测 `network{185} → InterfaceName: wlan2`），热点卡于是进了 STA 名单、把自己否掉
+     * （表现：开了热点却显示「当前网卡」，服务不起）。热点网络给的能力是 `LOCAL_NETWORK`，
+     * **没有 `INTERNET`**；真在供网的 Wi-Fi 才有 —— 用它分。
+     */
+    internal fun staInterfaceName(name: String, wifi: Boolean, internet: Boolean): String? =
+        name.takeIf { wifi && internet }
+
     private val log = LoggerFactory.getLogger("NetworkInfo")
 
     fun ipv4(context: Context): List<Iface> {
@@ -83,12 +95,18 @@ object NetworkInfo {
     /**
      * 当前正连着 Wi-Fi 的那张网卡（STA）。
      * 小米上热点网卡叫 wlan2、STA 叫 wlan0 —— 只有系统知道哪张是 STA，网卡名本身分不出来。
+     * 热点网络也带 `TRANSPORT_WIFI`（HyperOS 4 起），所以还得有 `INTERNET` 能力（见 [staInterfaceName]）。
      */
     private fun wifiSta(context: Context): Set<String> {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return emptySet()
         return cm.allNetworks.mapNotNull { n ->
-            val isWifi = cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-            cm.getLinkProperties(n)?.interfaceName?.takeIf { isWifi }
+            val caps = cm.getNetworkCapabilities(n) ?: return@mapNotNull null
+            val name = cm.getLinkProperties(n)?.interfaceName ?: return@mapNotNull null
+            staInterfaceName(
+                name = name,
+                wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                internet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            )
         }.toSet()
     }
 }

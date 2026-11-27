@@ -1,5 +1,6 @@
 package io.github.mangome.camftp
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,6 +29,20 @@ class NetworkInfoTest {
     @Test
     fun `ColorOS 把自己热点也报进 Wi-Fi 网络里，ap0 照样认（这里误杀过）`() {
         assertTrue(NetworkInfo.isHotspot(name = "ap0", staWifi = setOf("wlan0", "ap0")))
+    }
+
+    @Test
+    fun `HyperOS 4 把热点网络也报成 WIFI 时，靠 INTERNET 能力把它从 STA 名单里摘出去`() {
+        // 实测 dumpsys connectivity：wlan0 = STA（WIFI + INTERNET + ChinaNet），
+        // wlan2 = 热点（WIFI + LOCAL_NETWORK，无 INTERNET）；蜂窝 rmnet_data1 有 INTERNET 但不是 wifi
+        val sta = listOf(
+            NetworkInfo.staInterfaceName(name = "wlan0", wifi = true, internet = true),
+            NetworkInfo.staInterfaceName(name = "wlan2", wifi = true, internet = false),
+            NetworkInfo.staInterfaceName(name = "rmnet_data1", wifi = false, internet = true),
+        ).filterNotNull().toSet()
+
+        assertEquals(setOf("wlan0"), sta)
+        assertTrue(NetworkInfo.isHotspot(name = "wlan2", staWifi = sta))
     }
 
     @Test
