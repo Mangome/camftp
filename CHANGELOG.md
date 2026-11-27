@@ -2,6 +2,12 @@
 
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.1] — 2026-11-27
+
+### 修复
+
+- **HyperOS 4（Android 17）上升级系统后，开着热点却显示「当前网卡」、FTP 服务不起**：新系统把热点网络也报成 Wi-Fi 网络（`wlan2`），App 把热点那张卡当成了连 Wi-Fi 的那张、自己否掉自己。现在 STA 名单还要求「有 `INTERNET` 能力」——热点网络只有 `LOCAL_NETWORK`，不会再被误杀（`NetworkInfoTest` 加了用例）
+
 ## [0.2.0] — 2026-10-11
 
 ### 变更
